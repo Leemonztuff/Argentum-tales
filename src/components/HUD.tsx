@@ -27,6 +27,14 @@ interface HUDProps {
   comboTargetName?: string | null;
   comboTimeLeftPercent?: number;
   bossMob?: ActiveMob | null;
+  /** Target actualmente seleccionado (soft-lock) para mostrar en el HUD */
+  selectedTarget?: ActiveMob | null;
+  /** Distancia en tiles al objetivo seleccionado */
+  targetDistance?: number | null;
+  /** ¿El objetivo está alineado para atacar? */
+  targetAligned?: boolean | null;
+  /** Rango del arma equipada (tiles) */
+  weaponRange?: number;
 }
 
 export const HUD: React.FC<HUDProps> = ({
@@ -52,6 +60,10 @@ export const HUD: React.FC<HUDProps> = ({
   comboTargetName = null,
   comboTimeLeftPercent = 100,
   bossMob = null,
+  selectedTarget = null,
+  targetDistance = null,
+  targetAligned = null,
+  weaponRange = 1,
 }) => {
   const hpPercent = Math.max(0, Math.min(100, (player.currentHp / player.maxHp) * 100));
   const mpPercent = Math.max(0, Math.min(100, (player.currentMp / player.maxMp) * 100));
@@ -317,6 +329,35 @@ export const HUD: React.FC<HUDProps> = ({
           <span className="text-[9px] text-amber-400/90 font-bold font-pixel tracking-wider mt-0.5">
             +{Math.min(50, (comboCount - 1) * 5)}% EXP BONUS
           </span>
+        </div>
+      )}
+
+      {/* Targeting / Soft-Lock Widget */}
+      {selectedTarget && (
+        <div className="self-center pointer-events-none flex flex-col items-center justify-center gap-1 bg-[#08080c]/95 border border-cyan-500/40 px-4 py-2 rounded-2xl shadow-2xl shadow-black/90 animate-in fade-in zoom-in slide-in-from-top-4 duration-300">
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs">🎯</span>
+            <span className="text-[9px] sm:text-[10px] text-cyan-300 font-pixel uppercase tracking-widest">TARGET</span>
+          </div>
+          <div className="flex items-baseline gap-1">
+            <span className="text-2xl sm:text-3xl font-black font-pixel text-cyan-400 tracking-wide select-none">
+              {selectedTarget.name}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 text-[10px] sm:text-xs font-pixel">
+            <span className={`px-2 py-0.5 rounded-full font-bold ${
+              targetAligned ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40' : 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
+            }`}>
+              {targetAligned ? 'ALINEADO' : 'DESALINEADO'}
+            </span>
+            <span className={`px-2 py-0.5 rounded-full font-bold ${
+              targetDistance != null && targetDistance <= (weaponRange || 1)
+                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                : 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
+            }`}>
+              {targetDistance != null ? `${targetDistance.toFixed(1)}m` : '--m'} / {weaponRange}m
+            </span>
+          </div>
         </div>
       )}
 

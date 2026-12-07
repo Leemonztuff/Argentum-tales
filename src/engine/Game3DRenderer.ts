@@ -21,6 +21,7 @@ import {
   type HandSocket,
 } from './SpriteSockets';
 import { getWeaponSpriteUrl, WEAPON_SPRITES } from '../data/weaponSprites';
+import { VfxPool } from '../services/vfxPool';
 
 import {
   HP_BAR,
@@ -414,7 +415,10 @@ export class Game3DRenderer {
   private tileGroup: THREE.Group;
   private entityGroup: THREE.Group;
   private vfxGroup: THREE.Group;
+  public vfxPool: VfxPool | null = null;
   private lightGroup: THREE.Group;
+  /** Hit freeze: cuando > 0, pausa lógica de movimiento/IA pero sigue renderizando. */
+  private hitFreezeUntil = 0;
   private telegraphGroup: THREE.Group;
   private telegraphPool: THREE.Mesh[] = [];
   private telegraphArriviste: THREE.Mesh[] = [];
@@ -948,6 +952,10 @@ export class Game3DRenderer {
     this.scene.add(this.lightGroup);
     this.scene.add(this.telegraphGroup);
     this.scene.add(this.debugGroup);
+
+    // Pool de partículas VFX (reutiliza meshes, clave para 60fps en móvil)
+    this.vfxPool = new VfxPool(this.scene);
+    this.vfxPool.setGroup(this.vfxGroup);
 
     // Alignment Line (§5.1 & §5.2)
     const lineGeo = new THREE.BufferGeometry().setFromPoints([
@@ -2049,6 +2057,11 @@ export class Game3DRenderer {
   public triggerPlayerAttack(): void {
     this.playerAttackToggle = !this.playerAttackToggle;
     this.triggerPlayerAction(this.playerAttackToggle ? 'attack1' : 'attack2');
+  }
+
+  /** Activa hit freeze: pausa lógica de juego durante ms (render sigue corriendo). */
+  public setHitFreeze(ms: number): void {
+    this.hitFreezeUntil = Date.now() + ms;
   }
 
   private getActivePlayerAction(): PlayerAction | undefined {
@@ -3185,6 +3198,11 @@ export class Game3DRenderer {
       // Animated world fluids (stylized water waves / lava pulse)
       this.envGen.update(deltaTime);
 
+      // Actualizar pool de partículas VFX (60fps amigable: reutiliza meshes)
+      if (this.vfxPool) {
+        this.vfxPool.update(deltaTime);
+      }
+
       // Distance culling + shadow LOD for instanced props/decor (mejora 4)
       if (this.currentPlayerPos) {
         this.envGen.updateCulling(this.currentPlayerPos.x, this.currentPlayerPos.y);
@@ -3195,8 +3213,16 @@ export class Game3DRenderer {
         this.playerLight.intensity = 1.1 + Math.sin(Date.now() * 0.01) * 0.15;
       }
 
-      // 1. Move Player Deterministically and Immediate Stride Animation
-      if (this.currentPlayerPos) {
+      // Cámara (necesaria tanto dentro como fuera del hit freeze)
+      const camQuat = this.cameraManager.getCamera().quaternion;
+
+      // Hit freeze: pausa lógica de movimiento/IA pero sigue renderizando.
+      // Cuando está activo, saltamos toda la lógica de juego y solo renderizamos.
+      const isHitFrozen = Date.now() < this.hitFreezeUntil;
+
+      if (!isHitFrozen) {
+        // 1. Move Player Deterministically and Immediate Stride Animation
+        if (this.currentPlayerPos) {
         if (!this.smoothPlayerPos) {
           this.smoothPlayerPos = { x: this.currentPlayerPos.x, y: this.currentPlayerPos.y };
           this.logicalPlayerPos.set(this.currentPlayerPos.x, this.currentPlayerPos.y);
@@ -3384,8 +3410,6 @@ export class Game3DRenderer {
       // Reset instanced mob batch counts and shadow index
       this.instancingManager.beginFrame();
 
-      const camQuat = this.cameraManager.getCamera().quaternion;
-
       // Pack Player Shadow into Instanced Shadow Mesh
       if (this.smoothPlayerPos && this.playerRenderParams) {
         const renderPx = this.snapVal(this.smoothPlayerPos.x);
@@ -3513,27 +3537,29 @@ export class Game3DRenderer {
         this.updateMobHpBar(mob, renderMx, renderMy);
       });
       this.mobsNeedTextureRefresh = false;
+    } // fin if (!isHitFrozen) — lógica de juego congelada durante hit freeze
 
-      // 3. Update NPCs & Pack NPC Shadows
-      if (this.currentMap) {
-        this.npcSprites.forEach((mesh, npcId) => {
-          const npc = this.currentMap!.npcs.find((n) => n.id === npcId);
-          if (npc) {
-            const scale = getEntityWorldScale('npc');
-            mesh.scale.set(scale, scale, 1);
-            mesh.quaternion.copy(camQuat);
+    // 3. Update NPCs & Pack NPC Shadows (solo cuando no hay hit freeze)
+    if (!isHitFrozen && this.currentMap) {
+      this.npcSprites.forEach((mesh, npcId) => {
+        const npc = this.currentMap!.npcs.find((n) => n.id === npcId);
+        if (npc) {
+          const scale = getEntityWorldScale('npc');
+          mesh.scale.set(scale, scale, 1);
+          mesh.quaternion.copy(camQuat);
 
-            const renderNx = this.snapVal(npc.x);
-            const renderNy = this.snapVal(npc.y);
-            mesh.position.set(renderNx, 0, renderNy);
+          const renderNx = this.snapVal(npc.x);
+          const renderNy = this.snapVal(npc.y);
+          mesh.position.set(renderNx, 0, renderNy);
 
-            this.instancingManager.packShadowInstance(renderNx, renderNy, SHADOW_RADIUS.npc);
-          }
-        });
-      }
+          this.instancingManager.packShadowInstance(renderNx, renderNy, SHADOW_RADIUS.npc);
+        }
+      });
+    }
 
-      // Update Instanced Mesh Counts and Matrices
-      this.instancingManager.commitFrame();
+    // Update Instanced Mesh Counts and Matrices — SIEMPRE se ejecuta
+    // (incluso durante hit freeze) para que el render no se congele.
+    this.instancingManager.commitFrame();
 
       // Re-orient world-art billboards (Cainos props/plants) toward the camera
       this.envGen.updateBillboardOrientations(camQuat);

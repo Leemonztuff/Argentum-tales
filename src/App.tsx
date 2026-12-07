@@ -20,6 +20,7 @@ import { SPELLS } from './data/spells';
 import { INITIAL_QUESTS } from './data/quests';
 import { CombatEngine } from './services/combat';
 import { chooseAttackTarget, findBestEngagement } from './services/targeting';
+import { playAttackVfx, spawnGroundMark } from './services/skillEffects';
 import { sound } from './services/sound';
 import { contentRegistry } from './services/ContentRegistry';
 import {
@@ -108,6 +109,9 @@ export default function App() {
   const [isAutoAligning, setIsAutoAligning] = useState(false);
   const autoAlignTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const autoAlignPathRef = useRef<{ x: number; y: number }[]>([]);
+
+  // Hit freeze: pausa breve del juego en golpes críticos (impacto visceral, bajo costo)
+  const [hitFreezeUntil, setHitFreezeUntil] = useState(0);
 
   const cancelAutoAlign = useCallback(() => {
     if (autoAlignTimeoutRef.current) {
@@ -697,6 +701,9 @@ export default function App() {
       if (rendererRef.current) {
         rendererRef.current.triggerMissEffects(missX, missY);
       }
+      // VFX de impacto al suelo (pool, bajo costo) + marca breve
+      playAttackVfx(rendererRef.current?.vfxPool ?? null, 'melee', 'physical', missX, missY, undefined, undefined, 0.6);
+      spawnGroundMark(rendererRef.current?.vfxPool ?? null, missX, missY, 0xef4444, 400);
       return;
     }
 
@@ -724,7 +731,12 @@ export default function App() {
         sound.playStab();
         rendererRef.current?.triggerCriticalHitShake(true, 0.7, 420, target.x, target.y);
         rendererRef.current?.triggerReticlePulse(1.0);
+        rendererRef.current?.setHitFreeze(80); // hit freeze visceral
         triggerImpactEffect('deal');
+        // Hit freeze: pausa breve para impacto visceral (solo en críticos)
+        setHitFreezeUntil(Date.now() + 80);
+        const element = player.equipment.weapon?.element ?? 'physical';
+        playAttackVfx(rendererRef.current?.vfxPool ?? null, 'stab', element as keyof typeof import('./services/skillEffects').ELEMENT_COLORS, target.x, target.y, undefined, undefined, 1.0);
         const critLabel = result.isCriticalStab
           ? `¡APUÑALADA CRÍTICA ${result.damage}! ⚡`
           : `¡GOLPE CRÍTICO ${result.damage}! ⚡`;
@@ -733,6 +745,8 @@ export default function App() {
       } else {
         sound.playHitImpact();
         rendererRef.current?.triggerReticlePulse(0.5);
+        const element = player.equipment.weapon?.element ?? 'physical';
+        playAttackVfx(rendererRef.current?.vfxPool ?? null, 'melee', element as keyof typeof import('./services/skillEffects').ELEMENT_COLORS, target.x, target.y, undefined, undefined, 0.8);
         addFloatingText(`-${result.damage}`, '#ef4444', target.x, target.y);
         addLog(result.message, 'player_hit');
       }
@@ -752,6 +766,8 @@ export default function App() {
       if (rendererRef.current) {
         rendererRef.current.triggerMissEffects(target.x, target.y);
       }
+      playAttackVfx(rendererRef.current?.vfxPool ?? null, 'melee', 'physical', target.x, target.y, undefined, undefined, 0.6);
+      spawnGroundMark(rendererRef.current?.vfxPool ?? null, target.x, target.y, 0xef4444, 400);
     }
 
     // Apply skill progression by use (§6)
@@ -1550,6 +1566,18 @@ export default function App() {
     CombatEngine.isAligned(player.x, player.y, targetMob.x, targetMob.y, player.equipment.weapon?.range || 1).aligned
   );
 
+  // Targeting info para el HUD (soft-lock visual)
+  const hudTarget = targetMob;
+  const hudWeaponRange = player?.equipment.weapon?.range || 1;
+  let hudTargetDistance: number | null = null;
+  let hudTargetAligned: boolean | null = null;
+  if (hudTarget && player) {
+    const dx = hudTarget.x - player.x;
+    const dy = hudTarget.y - player.y;
+    hudTargetDistance = Math.hypot(dx, dy);
+    hudTargetAligned = CombatEngine.isAligned(player.x, player.y, hudTarget.x, hudTarget.y, hudWeaponRange).aligned;
+  }
+
   return (
     <main className="relative w-full h-full bg-slate-950 overflow-hidden font-sans select-none">
       {/* 3D Game Canvas */}
@@ -1604,6 +1632,10 @@ export default function App() {
           comboTargetName={comboTargetName}
           comboTimeLeftPercent={comboTimeLeftPercent}
           bossMob={targetMob?.isBoss ? targetMob : null}
+          selectedTarget={hudTarget}
+          targetDistance={hudTargetDistance}
+          targetAligned={hudTargetAligned}
+          weaponRange={hudWeaponRange}
         />
       )}
 
